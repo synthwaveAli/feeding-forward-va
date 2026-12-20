@@ -1,5 +1,5 @@
 const VOLUNTEER_SESSIONS = {
-  'Cooking Session — Nov 21': 5,
+  'Cooking Session — Jan 3': 5,
 };
 
 function jsonResponse(data) {
@@ -32,6 +32,7 @@ function doGet() {
   try {
     return jsonResponse({ ok: true, sessions: sessionCounts(registrationSheet()) });
   } catch (error) {
+    console.error('Availability failed', error);
     return jsonResponse({ ok: false, error: 'Availability is temporarily unavailable.' });
   }
 }
@@ -41,6 +42,12 @@ function doPost(event) {
   let locked = false;
   try {
     const payload = JSON.parse(event.postData.contents);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return jsonResponse({ ok: false, code: 'INVALID', error: 'Invalid registration request.' });
+    }
+    if (payload.action) {
+      return jsonResponse({ ok: false, code: 'INVALID', error: 'Invalid registration request.' });
+    }
     const session = String(payload.session || '');
     const name = String(payload.name || '').trim();
     const email = String(payload.email || '').trim().toLowerCase();
@@ -77,6 +84,7 @@ function doPost(event) {
     SpreadsheetApp.flush();
     return jsonResponse({ ok: true, sessions: sessionCounts(sheet) });
   } catch (error) {
+    console.error('Registration failed', error);
     return jsonResponse({ ok: false, error: 'Registration could not be confirmed. Please try again.' });
   } finally {
     if (locked) lock.releaseLock();
