@@ -313,6 +313,9 @@ async function handleVolunteerRegistration(form) {
     });
     if (Array.isArray(result.sessions)) renderAvailability(result.sessions);
     if (!result.ok) throw new Error(result.error || 'Registration was not saved. Please try again.');
+    if (result.needsEmailVerification === true) {
+      throw new Error('Registration setup is out of date. Please contact the organizer.');
+    }
     confirmed = true;
     form.reset();
     status.textContent = '';
@@ -335,7 +338,8 @@ document.addEventListener('keydown', (e) => {
   if (modal.hidden) return;
   if (e.key === 'Escape') closeVolunteerModal();
   if (e.key === 'Tab') {
-    const controls = Array.from(modal.querySelectorAll('button:not(:disabled), input:not([type="hidden"]), select'));
+    const controls = Array.from(modal.querySelectorAll('button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled)'))
+      .filter((element) => !element.closest('[hidden]'));
     const first = controls[0];
     const last = controls[controls.length - 1];
     if (e.shiftKey && document.activeElement === first) {
