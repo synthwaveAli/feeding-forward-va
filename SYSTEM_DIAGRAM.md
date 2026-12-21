@@ -1,13 +1,13 @@
 # High-Level System Diagram
 
-This diagram shows the current app design with the proposed Azure hosting and
-GitHub deployment flow. Azure deployment has not been verified, and this repo
-does not yet contain an Azure deployment workflow.
+This diagram shows the current app design. The site is hosted on Azure Storage
+at https://feedingforwardvaweb.z20.web.core.windows.net/. This repo does not
+contain an Azure deployment workflow, so pushing here does not update the site.
 
 ```mermaid
 flowchart TD
     Repo["GitHub repository<br/>Website source files"]
-    Hosting["Azure Static Web Apps<br/>Planned website hosting"]
+    Hosting["Azure Storage static website<br/>Website hosting"]
     Browser["Visitor's browser<br/>Website and registration form"]
     Donations["LaunchGood<br/>External donation page"]
 
@@ -16,7 +16,7 @@ flowchart TD
         Sheet[("Private Google Sheet<br/>Volunteer registrations")]
     end
 
-    Repo -.->|"GitHub Actions deployment (planned)"| Hosting
+    Repo -.->|"Files uploaded separately"| Hosting
     Hosting -->|"Serve HTML, CSS, JavaScript and images over HTTPS"| Browser
     Browser -->|"GET: availability / POST: registration"| Script
     Script -->|"JSON: counts, success or error"| Browser
