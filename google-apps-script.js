@@ -23,7 +23,7 @@ const SESSION_DEFAULTS = {
 };
 
 const VOLUNTEER_SESSIONS = {
-  'Cooking Session — Jan 3': { capacity: 5, date: '2027-01-03' },
+  'Cooking Session — Jan 3': { capacity: 5, date: '2027-01-03', time: '12:00 PM – 3:00 PM' },
   'Cooking Session — Feb 3': { capacity: 5, date: '2027-02-03' },
 };
 
