@@ -56,6 +56,11 @@ function endpoint() {
   vm.runInContext(fs.readFileSync('google-apps-script.js', 'utf8'), context);
   return {
     rows, context, errors,
+    setSessions: (config) => {
+      context.NEW_CONFIG = config;
+      vm.runInContext(`Object.keys(VOLUNTEER_SESSIONS).forEach(function (key) { delete VOLUNTEER_SESSIONS[key]; });
+        Object.assign(VOLUNTEER_SESSIONS, NEW_CONFIG);`, context);
+    },
     isFlushed: () => flushed,
     isLocked: () => locked,
     post: (email, extra = {}) => context.doPost({ postData: { contents: JSON.stringify({
@@ -160,7 +165,7 @@ test('malformed payloads never write rows', () => {
   assert.equal(api.rows.length, 0);
 });
 
-test('only January is available and retired August registrations do not affect it', () => {
+test('retired August registrations do not affect the listed sessions', () => {
   const api = endpoint();
   const session = 'Cooking Session — Jan 3';
   assert.equal(api.post('shared@example.com').ok, true);
@@ -172,22 +177,148 @@ test('only January is available and retired August registrations do not affect i
   }
   assert.equal(api.post('sixth@example.com', { session }).code, 'FULL');
   const sessions = api.context.doGet().sessions;
-  assert.equal(sessions.length, 1);
-  assert.equal(sessions[0].session, session);
-  assert.equal(sessions[0].filled, 5);
+  assert.equal(sessions.some((item) => item.session === 'Cooking Session — Aug 22'), false);
+  assert.equal(sessions.find((item) => item.session === session).filled, 5);
 });
 
-test('website lists only the active January session in the first event card', () => {
+test('website builds session cards from the script instead of hardcoding them', () => {
   const html = fs.readFileSync('index.html', 'utf8');
-  const sessions = Array.from(html.matchAll(/data-session="([^"]+)"/g), (match) => match[1]);
-  const available = endpoint().context.doGet().sessions.map((item) => item.session);
-  assert.deepEqual(sessions, Array.from(available));
-  assert.doesNotMatch(html, /Aug 22/);
+  assert.doesNotMatch(html, /data-session=/);
+  assert.doesNotMatch(html, /Aug 22|Jan 3|Feb 3/);
+  assert.match(html, /<div class="events__grid" id="eventsGrid">/);
+  assert.doesNotMatch(fs.readFileSync('script.js', 'utf8'), /capacity !== 5/);
   assert.match(html, /data-count="600\+" data-suffix="\+"/);
   assert.match(html, /data-count="400\+" data-suffix="\+"/);
   assert.match(html, /<p class="footer__mission">\s*Empowering Teens Nourishing Communities One Meal at a Time\s*<\/p>/);
   assert.match(html, /type="submit">Submit Registration/);
   assert.doesNotMatch(html, /emailVerification|name="code"|restartEmailVerification/);
+});
+
+test('availability response carries what the website needs to draw each card', () => {
+  const api = endpoint();
+  api.setSessions({
+    'Cooking Session — Jan 3': { capacity: 5, date: '2027-01-03' },
+    'Packing Day — Feb 3': { capacity: 8, date: '2027-02-03', time: '9:00 AM – 11:00 AM', location: 'Church Hall' },
+    'Legacy Session — Mar 9': 4,
+  });
+  const [jan, feb, legacy] = api.context.doGet().sessions;
+  assert.deepEqual({ ...jan }, {
+    session: 'Cooking Session — Jan 3', capacity: 5, filled: 0, title: 'Cooking Session',
+    label: 'Jan 3', weekday: 'SUN', time: '1:00 PM – 4:00 PM', location: 'Miscellaneous Kitchen',
+  });
+  assert.deepEqual({ ...feb }, {
+    session: 'Packing Day — Feb 3', capacity: 8, filled: 0, title: 'Packing Day',
+    label: 'Feb 3', weekday: 'WED', time: '9:00 AM – 11:00 AM', location: 'Church Hall',
+  });
+  assert.equal(legacy.capacity, 4);
+  assert.equal(legacy.title, 'Legacy Session');
+  assert.equal(legacy.label, 'Mar 9');
+  assert.equal(legacy.weekday, '');
+});
+
+test('adding a session lists it and removing one hides it and rejects registrations', () => {
+  const api = endpoint();
+  const jan = 'Cooking Session — Jan 3';
+  const feb = 'Cooking Session — Feb 3';
+  api.setSessions({ [jan]: 5 });
+  assert.deepEqual(api.context.doGet().sessions.map((item) => item.session), [jan]);
+  assert.equal(api.post('a@example.com', { session: feb }).code, 'INVALID');
+
+  api.setSessions({ [jan]: 5, [feb]: 5 });
+  assert.deepEqual(api.context.doGet().sessions.map((item) => item.session), [jan, feb]);
+  assert.equal(api.post('a@example.com', { session: feb }).ok, true);
+
+  api.setSessions({ [jan]: 5 });
+  assert.deepEqual(api.context.doGet().sessions.map((item) => item.session), [jan]);
+  assert.equal(api.post('b@example.com', { session: feb }).code, 'INVALID');
+  assert.equal(api.rows.length, 2);
+
+  api.setSessions({ [jan]: 5, [feb]: 5 });
+  assert.equal(api.context.doGet().sessions[1].filled, 1);
+
+  api.setSessions({});
+  assert.deepEqual([...api.context.doGet().sessions], []);
+  assert.equal(api.post('c@example.com', { session: jan }).code, 'INVALID');
+});
+
+test('each session has its own capacity and duplicate check', () => {
+  const api = endpoint();
+  const jan = 'Cooking Session — Jan 3';
+  const feb = 'Cooking Session — Feb 3';
+  api.setSessions({ [jan]: 2, [feb]: 3 });
+  assert.equal(api.post('a@example.com', { session: jan }).ok, true);
+  assert.equal(api.post('b@example.com', { session: jan }).ok, true);
+  assert.equal(api.post('c@example.com', { session: jan }).code, 'FULL');
+  assert.equal(api.post('a@example.com', { session: feb }).ok, true);
+  assert.equal(api.post('a@example.com', { session: feb }).code, 'DUPLICATE');
+  const [janResult, febResult] = api.context.doGet().sessions;
+  assert.deepEqual([janResult.filled, febResult.filled], [2, 1]);
+  assert.deepEqual([janResult.capacity, febResult.capacity], [2, 3]);
+});
+
+test('misconfigured sessions are ignored instead of accepting unlimited signups', () => {
+  const api = endpoint();
+  api.setSessions({
+    'Good — Jan 3': { capacity: 2, date: '2027-02-30' },
+    'Zero — Jan 4': 0,
+    'Text — Jan 5': '5',
+    'Fraction — Jan 6': { capacity: 2.5 },
+    'Missing — Jan 7': {},
+    'Null — Jan 8': null,
+  });
+  const sessions = api.context.doGet().sessions;
+  assert.deepEqual(sessions.map((item) => item.session), ['Good — Jan 3']);
+  assert.equal(sessions[0].weekday, '');
+  assert.equal(sessions[0].label, 'Jan 3');
+  assert.equal(api.post('a@example.com', { session: 'Zero — Jan 4' }).code, 'INVALID');
+  assert.equal(api.post('a@example.com', { session: 'Text — Jan 5' }).code, 'INVALID');
+  assert.equal(api.rows.length, 1);
+});
+
+test('inherited object keys are not valid sessions', () => {
+  const api = endpoint();
+  for (const session of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    assert.equal(api.post('a@example.com', { session }).code, 'INVALID');
+  }
+  assert.equal(api.rows.length, 0);
+});
+
+function websiteHelpers() {
+  const context = vm.createContext({});
+  const script = fs.readFileSync('script.js', 'utf8');
+  vm.runInContext(script.slice(script.indexOf('const DEFAULT_SESSION_TIME'),
+    script.indexOf('function eventGrid()')), context);
+  return context;
+}
+
+test('website accepts the script response and fills in missing details', () => {
+  const { normalizeSessions } = websiteHelpers();
+  const [full, bare] = normalizeSessions([
+    { session: 'Cooking Session — Jan 3', capacity: 7, filled: 2, title: 'Cooking Session', label: 'Jan 3',
+      weekday: 'SUN', time: '1:00 PM', location: 'Kitchen' },
+    { session: 'Older Session — Feb 3', capacity: 5, filled: 5 },
+  ]);
+  assert.equal(full.capacity, 7);
+  assert.equal(full.weekday, 'SUN');
+  assert.equal(bare.title, 'Older Session');
+  assert.equal(bare.label, 'Feb 3');
+  assert.equal(bare.time, '1:00 PM – 4:00 PM');
+  assert.equal(bare.location, 'Miscellaneous Kitchen');
+  assert.deepEqual([...normalizeSessions([])], []);
+});
+
+test('website rejects malformed availability instead of drawing wrong cards', () => {
+  const { normalizeSessions } = websiteHelpers();
+  const ok = { session: 'A — Jan 3', capacity: 5, filled: 0 };
+  assert.throws(() => normalizeSessions(null));
+  assert.throws(() => normalizeSessions({}));
+  assert.throws(() => normalizeSessions([null]));
+  assert.throws(() => normalizeSessions([{ ...ok, capacity: 0 }]));
+  assert.throws(() => normalizeSessions([{ ...ok, capacity: '5' }]));
+  assert.throws(() => normalizeSessions([{ ...ok, filled: -1 }]));
+  assert.throws(() => normalizeSessions([{ ...ok, filled: 1.5 }]));
+  assert.throws(() => normalizeSessions([{ ...ok, session: '' }]));
+  assert.throws(() => normalizeSessions([ok, ok]));
 });
 
 test('direct signup saves immediately without email or property services', () => {

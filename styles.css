@@ -350,8 +350,11 @@ strong, b { color: inherit; }
 /* ---------- Events ---------- */
 .events { background: var(--gray-50); }
 [data-theme="dark"] .events { background: var(--gray-50); }
-.events__grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
-@media (max-width: 900px) { .events__grid { grid-template-columns: 1fr; } }
+/* Cards are centred: 1 card sits in the middle, 2 share the middle, 3 fill the row,
+   and any extra row (4+) is centred too. Cards keep a fixed third-width. */
+.events__grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; }
+.events__grid > .event-card { flex: 0 0 calc((100% - 48px) / 3 - 1px); min-width: 0; }
+@media (max-width: 900px) { .events__grid > .event-card { flex-basis: 100%; } }
 .event-card {
   background: var(--white);
   border: 1px solid var(--gray-200);
@@ -370,6 +373,10 @@ strong, b { color: inherit; }
 }
 .event-card__date .d { display: block; font-family: 'Poppins'; font-weight: 700; font-size: .85rem; letter-spacing: .15em; opacity: .9; }
 .event-card__date .m { display: block; font-family: 'Poppins'; font-weight: 700; font-size: 2.25rem; }
+.event-card__date [hidden],
+.event-meta [hidden] { display: none; }
+@keyframes event-card-enter { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+.event-card--enter { animation: event-card-enter .5s var(--ease) both; }
 .event-card__body { padding: 28px; flex: 1; display: flex; flex-direction: column; }
 .event-card h3 { margin-bottom: 16px; }
 .event-meta { list-style: none; padding: 0; margin: 0 0 16px; display: flex; flex-direction: column; gap: 8px; }

@@ -213,33 +213,17 @@
           <h2>Become a Volunteer</h2>
           <p>Find a session that fits your schedule — every helping hand matters.</p>
         </div>
-        <div class="events__grid">
-          <article class="event-card" data-aos="fade-up" data-aos-delay="0" data-capacity="5">
+        <!-- Cards are built by script.js from the sessions listed in the Google Apps Script. -->
+        <div class="events__grid" id="eventsGrid">
+          <article class="event-card event-card--empty event-card--status">
             <div class="event-card__date">
-              <span class="d">SUN</span>
-              <span class="m">Jan 3</span>
+              <span class="d">&nbsp;</span>
+              <span class="m">&hellip;</span>
             </div>
             <div class="event-card__body">
-              <h3>Cooking Session</h3>
-              <ul class="event-meta">
-                <li><i data-lucide="clock"></i> 1:00 PM – 4:00 PM</li>
-                <li><i data-lucide="map-pin"></i> Miscellaneous Kitchen</li>
-                <li class="event-availability" aria-live="polite">Checking availability...</li>
-              </ul>
-              <div class="event-progress"><span style="width:0%"></span></div>
-              <button type="button" class="btn btn--primary btn--sm js-register" data-session="Cooking Session — Jan 3" disabled>Checking availability...</button>
+              <p class="event-card__empty-text">Checking availability...</p>
+              <p class="event-card__empty-subtext"><noscript>Turn on JavaScript to see volunteer sessions.</noscript></p>
               <button type="button" class="btn btn--link btn--sm js-refresh" hidden>Retry availability</button>
-            </div>
-          </article>
-
-          <article class="event-card event-card--empty" data-aos="fade-up" data-aos-delay="100">
-            <div class="event-card__date">
-              <span class="d">TBA</span>
-              <span class="m">Coming Soon</span>
-            </div>
-            <div class="event-card__body">
-              <p class="event-card__empty-text">No events scheduled</p>
-              <p class="event-card__empty-subtext">Check back later for upcoming opportunities.</p>
             </div>
           </article>
         </div>

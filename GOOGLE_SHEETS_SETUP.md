@@ -76,15 +76,28 @@ leftover pending details and codes. The current script no longer uses them.
 
 ## Session Changes
 
-January 3, 2027 is the only active session; the August 22 and November 21 sessions have been removed.
-Existing earlier registrations in the spreadsheet are preserved and do not count
-toward January availability. When changing a session, update both its button's
-`data-session` in `index.html` and the matching
-key in `VOLUNTEER_SESSIONS` in `google-apps-script.js`, then redeploy Apps Script.
-The capacity is five volunteers per session.
+`VOLUNTEER_SESSIONS` at the top of `google-apps-script.js` is the only place sessions
+are defined; the website builds its registration cards from it.
+
+- **Add a session:** add a line, e.g.
+  `'Cooking Session — Mar 9': { capacity: 5, date: '2027-03-09' },`
+  (optional `time` and `location` default to `SESSION_DEFAULTS`).
+- **Remove a session:** delete its line. The card disappears from the website and
+  new registrations for it are rejected. Its rows stay in the spreadsheet and count
+  again if you add the same session name back.
+- **Edit a session** (capacity, date, time, location): change its line. Keep the
+  key (the quoted name) the same once people have registered, because it is saved
+  in the sheet and is how registrations are matched.
+- **Deploy it:** Deploy > Manage deployments > pencil > New version > Deploy.
+  Keep the same deployment so the `/exec` URL in `index.html` stays valid.
+  Open pages pick up changes within 30 seconds; a new visit picks them up at once.
+
+Entries with an invalid capacity (not a whole number of 1 or more) are ignored and
+logged in the Apps Script executions. An invalid `date` is ignored and the weekday
+is left off the card.
 
 ## Local Checks
 
 Run `node --test registration.test.js` and `node --check script.js`.
 These tests mock Google services; a live deployment still needs the checks above.
-Open `index.html` directly in a browser to preview the site.
+Open `index.html` directly in a browser to preview the site (session cards need the deployed Apps Script to load).

@@ -1,6 +1,74 @@
-const VOLUNTEER_SESSIONS = {
-  'Cooking Session — Jan 3': 5,
+// ---------------------------------------------------------------------------
+// VOLUNTEER SESSIONS — this list is the single source of truth.
+//
+// The website builds its registration cards from this list, so:
+//   * add a line  -> a new registration card appears on the website
+//   * remove line -> that card disappears and registration for it is rejected
+// After editing, redeploy: Deploy > Manage deployments > pencil > New version.
+//
+// The key is the session's identity and is saved in the sheet, so keep it
+// exactly the same once people have registered. Use "Title — Date" (spaces
+// around the em dash). Keep each key unique.
+//
+// Each value is either a capacity number, or an object with:
+//   capacity  (required) whole number, 1 or more
+//   date      (optional) 'YYYY-MM-DD' — shows the weekday and date on the card
+//   time      (optional) defaults to SESSION_DEFAULTS.time
+//   location  (optional) defaults to SESSION_DEFAULTS.location
+// Entries with an invalid capacity are ignored (and logged).
+// ---------------------------------------------------------------------------
+const SESSION_DEFAULTS = {
+  time: '1:00 PM – 4:00 PM',
+  location: 'Miscellaneous Kitchen',
 };
+
+const VOLUNTEER_SESSIONS = {
+  'Cooking Session — Jan 3': { capacity: 5, date: '2027-01-03' },
+  'Cooking Session — Feb 3': { capacity: 5, date: '2027-02-03' },
+};
+
+const SESSION_NAME_SEPARATOR = ' — ';
+const WEEKDAY_NAMES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function parseSessionDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return null;
+  }
+  return { weekday: WEEKDAY_NAMES[date.getUTCDay()], label: MONTH_NAMES[month - 1] + ' ' + day };
+}
+
+// Validated session list built from VOLUNTEER_SESSIONS, in the order written.
+function volunteerSessions() {
+  const sessions = [];
+  Object.keys(VOLUNTEER_SESSIONS).forEach(function (name) {
+    const config = VOLUNTEER_SESSIONS[name];
+    const options = typeof config === 'number' ? { capacity: config } : (config || {});
+    if (!name.trim() || !Number.isInteger(options.capacity) || options.capacity < 1) {
+      console.error('Ignoring invalid session config', name);
+      return;
+    }
+    const parts = name.split(SESSION_NAME_SEPARATOR);
+    const parsedDate = options.date ? parseSessionDate(options.date) : null;
+    if (options.date && !parsedDate) console.error('Ignoring invalid session date', name, options.date);
+    sessions.push({
+      session: name,
+      capacity: options.capacity,
+      title: parts[0].trim() || name,
+      label: parsedDate ? parsedDate.label : parts.slice(1).join(SESSION_NAME_SEPARATOR).trim(),
+      weekday: parsedDate ? parsedDate.weekday : '',
+      time: String(options.time || SESSION_DEFAULTS.time),
+      location: String(options.location || SESSION_DEFAULTS.location),
+    });
+  });
+  return sessions;
+}
 
 function jsonResponse(data) {
   return ContentService.createTextOutput(JSON.stringify(data))
@@ -19,12 +87,10 @@ function registrationSheet() {
 
 function sessionCounts(sheet) {
   const rows = sheet.getDataRange().getValues().slice(1);
-  return Object.keys(VOLUNTEER_SESSIONS).map(function (session) {
-    return {
-      session: session,
-      capacity: VOLUNTEER_SESSIONS[session],
-      filled: rows.filter(function (row) { return row[3] === session; }).length,
-    };
+  return volunteerSessions().map(function (config) {
+    return Object.assign({}, config, {
+      filled: rows.filter(function (row) { return row[3] === config.session; }).length,
+    });
   });
 }
 
@@ -52,7 +118,8 @@ function doPost(event) {
     const name = String(payload.name || '').trim();
     const email = String(payload.email || '').trim().toLowerCase();
     const role = String(payload.role || '');
-    if (!Object.prototype.hasOwnProperty.call(VOLUNTEER_SESSIONS, session) ||
+    const knownSession = volunteerSessions().some(function (item) { return item.session === session; });
+    if (!knownSession ||
         !name || name.length > 200 || email.length > 254 ||
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
         ['Entree', 'Appetizer', 'Dessert'].indexOf(role) === -1) {

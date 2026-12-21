@@ -156,11 +156,15 @@ const SHEET_WEB_APP_URL = window.GOOGLE_SHEET_WEB_APP_URL || '';
   const toTop = document.getElementById('toTop');
   if (toTop) toTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
 
-  document.querySelectorAll('.js-register').forEach((button) => {
-    button.addEventListener('click', () => {
-      openVolunteerModal(button.dataset.session || 'Volunteer Session');
+  // Session cards are created from the Apps Script response, so clicks are delegated.
+  const eventsGrid = document.getElementById('eventsGrid');
+  if (eventsGrid) {
+    eventsGrid.addEventListener('click', (event) => {
+      const register = event.target.closest('.js-register');
+      if (register) openVolunteerModal(register.dataset.session || 'Volunteer Session');
+      else if (event.target.closest('.js-refresh')) refreshAvailability();
     });
-  });
+  }
 
 })();
 
@@ -190,30 +194,187 @@ let registrationPending = false;
 let modalTrigger = null;
 let modalBackground = [];
 
-function renderAvailability(sessions) {
-  document.querySelectorAll('.js-register').forEach((button) => {
-    const card = button.closest('.event-card');
-    const availability = sessions.find((item) => item.session === button.dataset.session);
-    if (!availability || availability.capacity !== 5 ||
-        !Number.isInteger(availability.filled) || availability.filled < 0) {
+// Shown when the Apps Script does not send a time or location (e.g. not redeployed yet).
+const DEFAULT_SESSION_TIME = '1:00 PM – 4:00 PM';
+const DEFAULT_SESSION_LOCATION = 'Miscellaneous Kitchen';
+
+// Validates the sessions sent by the Apps Script. Details other than the name,
+// capacity and filled count are optional so an older deployment still works.
+function normalizeSessions(sessions) {
+  if (!Array.isArray(sessions)) throw new Error('Invalid availability response');
+  const seen = new Set();
+  const text = (value) => (typeof value === 'string' ? value.trim() : '');
+  return sessions.map((item) => {
+    if (!item || typeof item.session !== 'string' || !item.session || seen.has(item.session) ||
+        !Number.isInteger(item.capacity) || item.capacity < 1 ||
+        !Number.isInteger(item.filled) || item.filled < 0) {
       throw new Error('Invalid availability response');
     }
-    sessionAvailability.set(availability.session, availability);
-    card.querySelector('.event-availability').textContent = `${availability.filled} of ${availability.capacity} spots filled`;
-    card.querySelector('.event-progress span').style.width = Math.min(100, availability.filled / availability.capacity * 100) + '%';
-    button.disabled = availability.filled >= availability.capacity;
-    button.textContent = button.disabled ? 'Session Full' : 'Register';
-    card.querySelector('.js-refresh').hidden = true;
+    seen.add(item.session);
+    const parts = item.session.split(' — ');
+    return {
+      session: item.session,
+      capacity: item.capacity,
+      filled: item.filled,
+      title: text(item.title) || parts[0].trim() || item.session,
+      label: text(item.label) || parts.slice(1).join(' — ').trim(),
+      weekday: text(item.weekday),
+      time: text(item.time) || DEFAULT_SESSION_TIME,
+      location: text(item.location) || DEFAULT_SESSION_LOCATION,
+    };
   });
+}
+
+function eventGrid() {
+  return document.getElementById('eventsGrid');
+}
+
+function sessionCards(grid) {
+  return Array.from(grid.children).filter((card) => card.classList.contains('event-card') && card.dataset.session);
+}
+
+function metaItem(icon, className) {
+  const li = document.createElement('li');
+  li.className = className;
+  const i = document.createElement('i');
+  i.setAttribute('data-lucide', icon);
+  const text = document.createElement('span');
+  li.append(i, text);
+  return li;
+}
+
+function createSessionCard(item) {
+  const card = document.createElement('article');
+  card.className = 'event-card event-card--enter';
+  card.dataset.session = item.session;
+
+  const date = document.createElement('div');
+  date.className = 'event-card__date';
+  const day = document.createElement('span');
+  day.className = 'd';
+  const month = document.createElement('span');
+  month.className = 'm';
+  date.append(day, month);
+
+  const body = document.createElement('div');
+  body.className = 'event-card__body';
+  const heading = document.createElement('h3');
+  const meta = document.createElement('ul');
+  meta.className = 'event-meta';
+  meta.append(metaItem('clock', 'event-time'), metaItem('map-pin', 'event-location'));
+  const availability = document.createElement('li');
+  availability.className = 'event-availability';
+  availability.setAttribute('aria-live', 'polite');
+  meta.append(availability);
+  const progress = document.createElement('div');
+  progress.className = 'event-progress';
+  progress.append(document.createElement('span'));
+  const register = document.createElement('button');
+  register.type = 'button';
+  register.className = 'btn btn--primary btn--sm js-register';
+  register.dataset.session = item.session;
+  const refresh = document.createElement('button');
+  refresh.type = 'button';
+  refresh.className = 'btn btn--link btn--sm js-refresh';
+  refresh.hidden = true;
+  refresh.textContent = 'Retry availability';
+  body.append(heading, meta, progress, register, refresh);
+  card.append(date, body);
+  return card;
+}
+
+function updateSessionCard(card, item) {
+  const day = card.querySelector('.event-card__date .d');
+  const month = card.querySelector('.event-card__date .m');
+  day.textContent = item.weekday;
+  day.hidden = !item.weekday;
+  month.textContent = item.label || 'Session';
+  card.querySelector('h3').textContent = item.title;
+  [['.event-time', item.time], ['.event-location', item.location]].forEach(([selector, value]) => {
+    const row = card.querySelector(selector);
+    row.hidden = !value;
+    row.querySelector('span').textContent = value;
+  });
+  const full = item.filled >= item.capacity;
+  card.querySelector('.event-availability').textContent = `${item.filled} of ${item.capacity} spots filled`;
+  card.querySelector('.event-progress span').style.width = Math.min(100, item.filled / item.capacity * 100) + '%';
+  const button = card.querySelector('.js-register');
+  button.disabled = full;
+  button.textContent = full ? 'Session Full' : 'Register';
+  card.querySelector('.js-refresh').hidden = true;
+}
+
+// Shows one placeholder card (loading, none scheduled, or unreachable).
+function showGridStatus(title, subtext, canRetry) {
+  const grid = eventGrid();
+  if (!grid) return;
+  sessionCards(grid).forEach((card) => card.remove());
+  let card = grid.querySelector('.event-card--status');
+  if (!card) {
+    card = document.createElement('article');
+    card.className = 'event-card event-card--empty event-card--status';
+    card.innerHTML = '<div class="event-card__date"><span class="d"></span><span class="m"></span></div>' +
+      '<div class="event-card__body"><p class="event-card__empty-text"></p><p class="event-card__empty-subtext"></p>' +
+      '<button type="button" class="btn btn--link btn--sm js-refresh" hidden>Retry availability</button></div>';
+    grid.replaceChildren(card);
+  }
+  card.querySelector('.d').textContent = canRetry ? '' : 'TBA';
+  card.querySelector('.m').textContent = canRetry ? '!' : 'Coming Soon';
+  card.querySelector('.event-card__empty-text').textContent = title;
+  card.querySelector('.event-card__empty-subtext').textContent = subtext;
+  card.querySelector('.js-refresh').hidden = !canRetry;
+}
+
+function renderAvailability(sessions) {
+  const items = normalizeSessions(sessions);
+  const grid = eventGrid();
+  if (!grid) return;
+  sessionAvailability.clear();
+  items.forEach((item) => sessionAvailability.set(item.session, item));
+
+  if (!items.length) {
+    showGridStatus('No events scheduled', 'Check back later for upcoming opportunities.', false);
+  } else {
+    grid.querySelectorAll('.event-card--status').forEach((card) => card.remove());
+    const existing = new Map(sessionCards(grid).map((card) => [card.dataset.session, card]));
+    const wanted = new Set(items.map((item) => item.session));
+    existing.forEach((card, session) => { if (!wanted.has(session)) card.remove(); });
+    let created = false;
+    items.forEach((item, index) => {
+      let card = existing.get(item.session);
+      if (!card) {
+        card = createSessionCard(item);
+        created = true;
+      }
+      updateSessionCard(card, item);
+      // Only move a card when it is out of place so focus is not lost on refresh.
+      if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
+    });
+    if (created && window.lucide) lucide.createIcons();
+  }
+
+  const modal = document.getElementById('volunteerModal');
+  const chosen = document.getElementById('volunteerSession');
+  if (modal && !modal.hidden && !registrationPending && chosen && !sessionAvailability.has(chosen.value)) {
+    closeVolunteerModal();
+    showToast('That session is no longer available.', true);
+  }
 }
 
 function availabilityUnavailable() {
   sessionAvailability.clear();
-  document.querySelectorAll('.js-register').forEach((button) => {
-    const card = button.closest('.event-card');
+  const grid = eventGrid();
+  if (!grid) return;
+  const cards = sessionCards(grid);
+  if (!cards.length) {
+    showGridStatus('Availability unavailable', 'Volunteer sessions could not be loaded. Please try again.', true);
+    return;
+  }
+  cards.forEach((card) => {
     card.querySelector('.event-availability').textContent = 'Availability unavailable. Please try again.';
     card.querySelector('.event-progress span').style.width = '0%';
     card.querySelector('.js-refresh').hidden = false;
+    const button = card.querySelector('.js-register');
     button.disabled = true;
     button.textContent = 'Registration unavailable';
   });
@@ -252,9 +413,6 @@ async function refreshAvailability() {
   }
 }
 
-document.querySelectorAll('.js-refresh').forEach((button) => {
-  button.addEventListener('click', refreshAvailability);
-});
 refreshAvailability();
 setInterval(() => {
   if (!document.hidden && !registrationPending) refreshAvailability();
